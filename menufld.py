@@ -43,7 +43,7 @@ def show_folder(folder_name):
         st.warning("未接收到資料夾參數，請從主選單重新進入。")
         return
 
-    st.subheader(f"📁 資料夾內容：{folder_name} ,請點選檔案")
+    st.subheader(f"📁 資料夾內容：{folder_name} , 請點選檔案")
 
     if not os.path.exists(folder_name) or not os.path.isdir(folder_name):
         st.error(f"找不到資料夾「{folder_name}」，請確認資料夾是否存在於主目錄下。")
