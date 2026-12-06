@@ -1,6 +1,8 @@
 import os
+import html
 import base64
 import subprocess
+import urllib.parse
 from datetime import datetime, timezone, timedelta
 import streamlit as st
 
@@ -34,6 +36,7 @@ def show_folder(folder_name):
         if st.button("⬅️ 返回主選單", use_container_width=True):
             st.session_state.fld_selected_file = None
             st.session_state.target_folder = ""
+            st.query_params.clear()
             st.session_state.current_page = 'Main'
             st.rerun()
 
@@ -59,11 +62,17 @@ def show_folder(folder_name):
     if not files:
         st.info(f"資料夾「{folder_name}」中沒有 TXT、PDF 或 MP4 檔案。")
     else:
+        # 檔名與日期呈現之屬性與 menu.py 相同
+        html_content = "<div style='line-height: 1.5; font-family: sans-serif; font-size: 18px; word-break: break-all;'>"
+        link_style = "color: #1a73e8; text-decoration: underline; font-weight: bold;"
+        encoded_folder = urllib.parse.quote(folder_name)
+
+        is_first_line = True
         for fname in files:
             fpath = os.path.join(folder_name, fname)
             f_lower = fname.lower()
             commit_time = get_github_commit_time(fpath)
-            time_str = f"  ({commit_time})" if commit_time else ""
+            time_badge = f"<span style='color: #d93025; font-size: 15px; margin-left: 14px; font-weight: bold;'>({commit_time})</span>" if commit_time else ""
 
             if f_lower.endswith('.txt'):
                 icon = "📝"
@@ -72,9 +81,16 @@ def show_folder(folder_name):
             else:
                 icon = "🎬"
 
-            if st.button(f"{icon} {fname}{time_str}", key=f"fld_btn_{folder_name}_{fname}", use_container_width=True):
-                st.session_state.fld_selected_file = fname
-                st.rerun()
+            top_margin = 0 if is_first_line else 12
+            is_first_line = False
+            line_style = f"margin-left: 50px; margin-top: {top_margin}px; margin-bottom: 0px; padding: 0px; display: block;"
+
+            encoded_fname = urllib.parse.quote(fname)
+            safe_fname = html.escape(fname)
+            html_content += f"<span style='{line_style}'><a href='?open_folder={encoded_folder}&fld_file={encoded_fname}' target='_self' style='{link_style}'>{icon} {safe_fname}</a>{time_badge}</span>"
+
+        html_content += "</div>"
+        st.markdown(html_content, unsafe_allow_html=True)
 
     # 檔案檢視與播放區塊
     selected_file = st.session_state.get("fld_selected_file", None)
@@ -89,6 +105,7 @@ def show_folder(folder_name):
         with h_col2:
             if st.button("✖️ 關閉檢視", key="fld_close_view", use_container_width=True):
                 st.session_state.fld_selected_file = None
+                st.query_params.clear()
                 st.rerun()
 
         if not os.path.exists(full_path):
