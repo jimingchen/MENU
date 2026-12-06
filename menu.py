@@ -112,7 +112,10 @@ query_params = st.query_params
 if "open_folder" in query_params:
     folder_name = urllib.parse.unquote(str(query_params["open_folder"]))
     st.session_state.target_folder = folder_name
-    st.session_state.fld_selected_file = None
+    if "fld_file" in query_params:
+        st.session_state.fld_selected_file = urllib.parse.unquote(str(query_params["fld_file"]))
+    else:
+        st.session_state.fld_selected_file = None
     st.session_state.current_page = 'FolderView'
     st.query_params.clear()
     st.rerun()
@@ -211,9 +214,17 @@ if st.session_state.current_page == 'Main':
     for _, row in menu_df.iterrows():
         key = str(row["KEY"]).strip() if "KEY" in row else ""
         desc = str(row["OPTION DESCRIPTION"]).strip() if "OPTION DESCRIPTION" in row else ""
+        is_hyperlink = str(row["HYPERLINK"]).strip().upper() == "Y" if ("HYPERLINK" in row and pd.notna(row["HYPERLINK"])) else False
+        folder_val = str(row["FOLDER"]).strip() if ("FOLDER" in row and pd.notna(row["FOLDER"])) else ""
 
         if st.button(f" {key} : {desc}", use_container_width=True):
-            st.session_state.current_page = key
+            # 若 GROUP = MENU 且 hyperlink = Y 且 FOLDER 不是空白，直接呼叫 menufld.py
+            if is_hyperlink and folder_val and folder_val.lower() != "nan":
+                st.session_state.target_folder = folder_val
+                st.session_state.fld_selected_file = None
+                st.session_state.current_page = 'FolderView'
+            else:
+                st.session_state.current_page = key
             st.rerun()
 
 # ==========================================
@@ -408,3 +419,4 @@ else:
                 st.code(txt_content, language="text", wrap_lines=True)
         else:
             st.error(f"找不到檔案：{txt_filename}")
+
