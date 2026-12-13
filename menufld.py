@@ -444,6 +444,7 @@ def show_folder(folder_key, folder_name=""):
         html_content = "<div style='line-height: 1.5; font-family: sans-serif; font-size: 18px; word-break: break-all;'>"
         link_style = "color: #1a73e8; text-decoration: underline; font-weight: bold;"
         encoded_folder = urllib.parse.quote(folder_name)
+        encoded_key = urllib.parse.quote(str(folder_key)) if folder_key else ""
 
         is_first_line = True
         for fname in files:
@@ -467,7 +468,8 @@ def show_folder(folder_key, folder_name=""):
 
             encoded_fname = urllib.parse.quote(fname)
             safe_fname = html.escape(fname)
-            html_content += f"<span style='{line_style}'><a href='?open_folder={encoded_folder}&fld_file={encoded_fname}' target='_self' style='{link_style}'>{icon} {safe_fname}</a>{time_badge}</span>"
+            # 在超連結中一併帶入 folder_key，確保點選檔案重整頁面後仍保留大項名稱
+            an>"html_content += f"<span style='{line_style}'><a href='?open_folder={encoded_folder}&folder_key={encoded_key}&fld_file={encoded_fname}' target='_self' style='{link_style}'>{icon} {safe_fname}</a>{time_badge}</span>"
 
         html_content += "</div>"
         st.markdown(html_content, unsafe_allow_html=True)
