@@ -365,7 +365,6 @@ def render_docx_to_html(docx_bytes):
     return "".join(html_parts), has_content
 
 
-#===def show_folder(folder_name):
 def show_folder(folder_key, folder_name=""):
     """顯示指定資料夾內的 TXT、PDF、MP4、DOCX 檔案並支援開啟檢視"""
     # 針對新版與舊版 Streamlit DOM 結構徹底消除頂部(A區)與區塊間(B區)空白
