@@ -365,7 +365,8 @@ def render_docx_to_html(docx_bytes):
     return "".join(html_parts), has_content
 
 
-def show_folder(folder_name):
+#===def show_folder(folder_name):
+def show_folder(folder_key, folder_name=""):
     """顯示指定資料夾內的 TXT、PDF、MP4、DOCX 檔案並支援開啟檢視"""
     # 針對新版與舊版 Streamlit DOM 結構徹底消除頂部(A區)與區塊間(B區)空白
     st.markdown("""
@@ -417,10 +418,16 @@ def show_folder(folder_name):
         st.warning("未接收到資料夾參數，請從主選單重新進入。")
         return
 
+    key_prefix = f"{html.escape(str(folder_key))} 大項 , " if folder_key else ""
     st.markdown(
-        f"<h3 style='margin: 0 0 8px 0; padding: 0; font-size: 1.5rem; line-height: 1.3;'>📁 資料夾內容：{html.escape(folder_name)} , 請點選檔案</h3>",
+        f"📁 {key_prefix}資料夾內容：{html.escape(folder_name)} , 請點選檔案",
         unsafe_allow_html=True
     )
+
+  #--  st.markdown(
+  #--      f"<h3 style='margin: 0 0 8px 0; padding: 0; font-size: 1.5rem; line-height: 1.3;'>📁 資料夾內容：{html.escape(folder_name)} , 請點選檔案</h3>",
+  #--      unsafe_allow_html=True
+  #--  )
 
     if not os.path.exists(folder_name) or not os.path.isdir(folder_name):
         st.error(f"找不到資料夾「{folder_name}」，請確認資料夾是否存在於主目錄下。")
