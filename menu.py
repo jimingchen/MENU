@@ -386,6 +386,7 @@ if st.session_state.current_page == 'Main':
         if st.button(f" {key} : {desc}", use_container_width=True):
             # 若 GROUP = MENU 且 hyperlink = Y 且 FOLDER 不是空白，直接呼叫 menufld.py
             if is_hyperlink and folder_val and folder_val.lower() != "nan":
+                st.session_state.target_key = key
                 st.session_state.target_folder = folder_val
                 st.session_state.fld_selected_file = None
                 st.session_state.current_page = 'FolderView'
@@ -398,7 +399,8 @@ if st.session_state.current_page == 'Main':
 # ==========================================
 elif st.session_state.current_page == 'FolderView':
     import menufld
-    menufld.show_folder(st.session_state.get("target_folder", ""))
+#===menufld.show_folder(st.session_state.get("target_folder", ""))
+    menufld.show_folder(st.session_state.get("target_key", ""),st.session_state.get("target_folder", ""))
 
 # ==========================================
 # (C) 子選單畫面
