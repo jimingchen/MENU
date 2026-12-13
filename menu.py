@@ -256,6 +256,18 @@ query_params = st.query_params
 if "open_folder" in query_params:
     folder_name = urllib.parse.unquote(str(query_params["open_folder"]))
     st.session_state.target_folder = folder_name
+
+    # 1. 優先從網址參數取得 folder_key
+    if "folder_key" in query_params:
+        st.session_state.target_key = urllib.parse.unquote(str(query_params["folder_key"]))
+    # 2. 若網址未帶 folder_key，則自動從 data.xlsx 反查對應的 KEY
+    elif not st.session_state.get("target_key"):
+        df_tmp = st.session_state.df
+        if "FOLDER" in df_tmp.columns and "KEY" in df_tmp.columns:
+            matched = df_tmp[df_tmp["FOLDER"].astype(str).str.strip() == folder_name]
+            if not matched.empty:
+                st.session_state.target_key = str(matched.iloc[0]["KEY"]).strip()
+
     if "fld_file" in query_params:
         st.session_state.fld_selected_file = urllib.parse.unquote(str(query_params["fld_file"]))
     else:
