@@ -396,10 +396,11 @@ if st.session_state.current_page == 'Main':
 
 # ==========================================
 # (B) 資料夾檢視畫面 (呼叫 menufld.py)  menufld.show_folder(st.session_state.get("target_folder", ""))
+#  menufld.show_folder(st.session_state.get("target_key", ""), st.session_state.get("target_folder", ""))
 # ==========================================
 elif st.session_state.current_page == 'FolderView':
     import menufld
-    menufld.show_folder(st.session_state.get("target_key", ""),st.session_state.get("target_folder", ""))
+    menufld.show_folder(st.session_state.get("target_key", ""))
 
 # ==========================================
 # (C) 子選單畫面
