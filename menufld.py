@@ -364,8 +364,8 @@ def render_docx_to_html(docx_bytes):
     html_parts.append("</div>")
     return "".join(html_parts), has_content
 
+def show_folder(folder_key, folder_name=""):
 
-def show_folder(folder_name):
     """顯示指定資料夾內的 TXT、PDF、MP4、DOCX 檔案並支援開啟檢視"""
     # 針對新版與舊版 Streamlit DOM 結構徹底消除頂部(A區)與區塊間(B區)空白
     st.markdown("""
@@ -418,7 +418,7 @@ def show_folder(folder_name):
         return
 
     st.markdown(
-        f"<h3 style='margin: 0 0 8px 0; padding: 0; font-size: 1.5rem; line-height: 1.3;'>📁 資料夾內容：{html.escape(folder_name)} , 請點選檔案</h3>",
+        f"<h3 style='margin: 0 0 8px 0; padding: 0; font-size: 1.5rem; line-height: 1.3;'>📁大項:{html.escape(folder_key)} , 資料夾內容：{html.escape(folder_name)} , 請點選檔案</h3>",
         unsafe_allow_html=True
     )
 
