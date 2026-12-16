@@ -12,41 +12,73 @@ import json
 import urllib.request
 
 @st.cache_data(ttl=600)
-def get_github_commit_time(filepath):
-    """自動解析 Git Remote 並透過 GitHub API 取得真實檔案最後更新時間（台灣時間）"""
+def get_folder_commit_times(folder_path):
+    """一次向 GitHub API 查詢整個資料夾內所有檔案的最後更新時間（台灣時間）"""
     tw_tz = timezone(timedelta(hours=8))
-    clean_path = filepath.replace("\\", "/").lstrip("./")
+    clean_folder = folder_path.replace("\\", "/").strip("./")
+    time_map = {}
 
-    # 1. 優先嘗試自動解析 remote.origin.url 並向 GitHub API 查詢真實時間
     try:
         remote_url = subprocess.check_output(
             ["git", "config", "--get", "remote.origin.url"],
             stderr=subprocess.DEVNULL
         ).decode("utf-8").strip()
 
-        # 支援 https://github.com 或 git@github.com:owner/repo.git
         match = re.search(r"github\.com[:/]([^/]+)/([^/.]+)", remote_url)
         if match:
             owner, repo = match.group(1), match.group(2)
-            encoded_path = urllib.parse.quote(clean_path)
-            api_url = f"https://github.com{owner}/{repo}/commits?path={encoded_path}&per_page=1"
-            
+            encoded_folder = urllib.parse.quote(clean_folder)
+            # 正確的 GitHub REST API 端點（https://github.com...）
+            api_url = f"https://github.com{owner}/{repo}/commits?path={encoded_folder}&per_page=100"
+
             req = urllib.request.Request(api_url, headers={"User-Agent": "Streamlit-App"})
-            # 若為私人倉庫 (Private Repo)，會自動讀取 Streamlit Secrets 中的 GITHUB_TOKEN
             try:
                 if "GITHUB_TOKEN" in st.secrets:
                     req.add_header("Authorization", f"token {st.secrets['GITHUB_TOKEN']}")
             except Exception:
                 pass
 
-            with urllib.request.urlopen(req, timeout=5) as response:
-                data = json.loads(response.read().decode("utf-8"))
-                if data and isinstance(data, list):
-                    iso_str = data[0]["commit"]["committer"]["date"]
+            with urllib.request.urlopen(req, timeout=8) as response:
+                commits = json.loads(response.read().decode("utf-8"))
+                for item in commits:
+                    sha = item.get("sha")
+                    iso_str = item.get("commit", {}).get("committer", {}).get("date")
+                    if not sha or not iso_str:
+                        continue
                     dt_utc = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-                    return dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
+                    formatted_time = dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
+
+                    # 取得該次 Commit 修改了哪些檔案
+                    detail_url = f"https://github.com{owner}/{repo}/commits/{sha}"
+                    d_req = urllib.request.Request(detail_url, headers={"User-Agent": "Streamlit-App"})
+                    try:
+                        if "GITHUB_TOKEN" in st.secrets:
+                            d_req.add_header("Authorization", f"token {st.secrets['GITHUB_TOKEN']}")
+                    except Exception:
+                        pass
+
+                    with urllib.request.urlopen(d_req, timeout=8) as d_res:
+                        detail = json.loads(d_res.read().decode("utf-8"))
+                        for f_info in detail.get("files", []):
+                            fname = f_info.get("filename", "")
+                            # 因為 commits 由新到舊排列，只記錄每個檔案第一次出現（最新）的時間
+                            if fname.startswith(clean_folder + "/") and fname not in time_map:
+                                time_map[fname] = formatted_time
     except Exception:
         pass
+
+    return time_map
+
+def get_github_commit_time(filepath):
+    """取得單一檔案的真實 GitHub 更新時間，若查詢不到則退回本機時間"""
+    tw_tz = timezone(timedelta(hours=8))
+    clean_path = filepath.replace("\\", "/").lstrip("./")
+    folder_path = os.path.dirname(clean_path)
+
+    # 1. 從資料夾快取對照表取得真實 GitHub Commit 時間
+    time_map = get_folder_commit_times(folder_path)
+    if clean_path in time_map:
+        return time_map[clean_path]
 
     # 2. 備援：嘗試本機 git log
     try:
