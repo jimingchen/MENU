@@ -7,27 +7,56 @@ import urllib.parse
 from datetime import datetime, timezone, timedelta
 import streamlit as st
 
+import re
+import json
+import urllib.request
+
 @st.cache_data(ttl=600)
 def get_github_commit_time(filepath):
-    """取得檔案最後一次推送至 GitHub 或本機修改的台灣時間"""
-    if not os.path.exists(filepath):
-        return ""
+    """自動解析 Git Remote 並透過 GitHub API 取得真實檔案最後更新時間（台灣時間）"""
+    tw_tz = timezone(timedelta(hours=8))
+    clean_path = filepath.replace("\\", "/").lstrip("./")
+
+    # 1. 優先嘗試自動解析 remote.origin.url 並向 GitHub API 查詢真實時間
+    try:
+        remote_url = subprocess.check_output(
+            ["git", "config", "--get", "remote.origin.url"],
+            stderr=subprocess.DEVNULL
+        ).decode("utf-8").strip()
+
+        # 支援 https://github.com 或 git@github.com:owner/repo.git
+        match = re.search(r"github\.com[:/]([^/]+)/([^/.]+)", remote_url)
+        if match:
+            owner, repo = match.group(1), match.group(2)
+            encoded_path = urllib.parse.quote(clean_path)
+            api_url = f"https://github.com{owner}/{repo}/commits?path={encoded_path}&per_page=1"
+            
+            req = urllib.request.Request(api_url, headers={"User-Agent": "Streamlit-App"})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                data = json.loads(response.read().decode("utf-8"))
+                if data and isinstance(data, list):
+                    iso_str = data[0]["commit"]["committer"]["date"]
+                    dt_utc = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+                    return dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
+    except Exception:
+        pass
+
+    # 2. 備援：嘗試本機 git log
     try:
         cmd = ["git", "log", "-1", "--format=%ct", "--", filepath]
         timestamp_str = subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8").strip()
         if timestamp_str:
-            tw_tz = timezone(timedelta(hours=8))
-            dt = datetime.fromtimestamp(int(timestamp_str), tz=tw_tz)
-            return dt.strftime("%Y/%m/%d %H:%M")
+            return datetime.fromtimestamp(int(timestamp_str), tz=tw_tz).strftime("%Y/%m/%d %H:%M")
     except Exception:
         pass
+
+    # 3. 最後備援：本機檔案修改時間
     try:
-        mtime = os.path.getmtime(filepath)
-        tw_tz = timezone(timedelta(hours=8))
-        dt = datetime.fromtimestamp(mtime, tz=tw_tz)
-        return dt.strftime("%Y/%m/%d %H:%M")
+        if os.path.exists(filepath):
+            return datetime.fromtimestamp(os.path.getmtime(filepath), tz=tw_tz).strftime("%Y/%m/%d %H:%M")
     except Exception:
-        return ""
+        pass
+    return ""
 
 def render_docx_to_html(docx_bytes):
     """將 DOCX 依原始圖文順序轉換為保留顏色、粗體、大小、超連結、所有底色、精準行距與 RWD 自適應的 HTML"""
