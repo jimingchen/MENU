@@ -32,6 +32,13 @@ def get_github_commit_time(filepath):
             api_url = f"https://github.com{owner}/{repo}/commits?path={encoded_path}&per_page=1"
             
             req = urllib.request.Request(api_url, headers={"User-Agent": "Streamlit-App"})
+            # 若為私人倉庫 (Private Repo)，會自動讀取 Streamlit Secrets 中的 GITHUB_TOKEN
+            try:
+                if "GITHUB_TOKEN" in st.secrets:
+                    req.add_header("Authorization", f"token {st.secrets['GITHUB_TOKEN']}")
+            except Exception:
+                pass
+
             with urllib.request.urlopen(req, timeout=5) as response:
                 data = json.loads(response.read().decode("utf-8"))
                 if data and isinstance(data, list):
