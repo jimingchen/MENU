@@ -12,26 +12,35 @@ import json
 import urllib.request
 
 @st.cache_data(ttl=600)
-def get_folder_commit_times(folder_path):
-    """一次向 GitHub API 查詢整個資料夾內所有檔案的最後更新時間（台灣時間）"""
+def get_folder_commit_times(folder_name):
+    """一次取得整個資料夾內所有檔案在 GitHub 上的真實最後更新/建立時間（台灣時間）"""
     tw_tz = timezone(timedelta(hours=8))
-    clean_folder = folder_path.replace("\\", "/").strip("./")
-    time_map = {}
+    clean_folder = folder_name.replace("\\", "/").strip("/")
+    file_times = {}
 
+    # 1. 優先向 GitHub API 批次查詢該資料夾的 Commit 紀錄
     try:
         remote_url = subprocess.check_output(
             ["git", "config", "--get", "remote.origin.url"],
             stderr=subprocess.DEVNULL
         ).decode("utf-8").strip()
 
-        match = re.search(r"github\.com[:/]([^/]+)/([^/.]+)", remote_url)
+        # 支援 https://github.com 或 git@github.com:owner/repo.git
+        match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$", remote_url)
         if match:
             owner, repo = match.group(1), match.group(2)
             encoded_folder = urllib.parse.quote(clean_folder)
-            # 正確的 GitHub REST API 端點（https://github.com...）
+            # 修正為正確的 https://github.com 端點
             api_url = f"https://github.com{owner}/{repo}/commits?path={encoded_folder}&per_page=100"
 
-            req = urllib.request.Request(api_url, headers={"User-Agent": "Streamlit-App"})
+            req = urllib.request.Request(
+                api_url,
+                headers={
+                    "User-Agent": "Streamlit-App",
+                    "Accept": "application/vnd.github.v3+json"
+                }
+            )
+            # 若為私人倉庫 (Private Repo)，自動讀取 Streamlit Secrets 中的 GITHUB_TOKEN
             try:
                 if "GITHUB_TOKEN" in st.secrets:
                     req.add_header("Authorization", f"token {st.secrets['GITHUB_TOKEN']}")
@@ -40,47 +49,87 @@ def get_folder_commit_times(folder_path):
 
             with urllib.request.urlopen(req, timeout=8) as response:
                 commits = json.loads(response.read().decode("utf-8"))
-                for item in commits:
-                    sha = item.get("sha")
-                    iso_str = item.get("commit", {}).get("committer", {}).get("date")
-                    if not sha or not iso_str:
-                        continue
-                    dt_utc = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-                    formatted_time = dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
+                if isinstance(commits, list):
+                    # 逐一比對最近 30 筆 Commit 修改了哪些檔案，找出每個檔案最新的提交時間
+                    for item in commits[:30]:
+                        sha = item.get("sha")
+                        iso_str = item.get("commit", {}).get("committer", {}).get("date")
+                        if not sha or not iso_str:
+                            continue
 
-                    # 取得該次 Commit 修改了哪些檔案
-                    detail_url = f"https://github.com{owner}/{repo}/commits/{sha}"
-                    d_req = urllib.request.Request(detail_url, headers={"User-Agent": "Streamlit-App"})
-                    try:
-                        if "GITHUB_TOKEN" in st.secrets:
-                            d_req.add_header("Authorization", f"token {st.secrets['GITHUB_TOKEN']}")
-                    except Exception:
-                        pass
+                        dt_utc = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+                        formatted_time = dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
 
-                    with urllib.request.urlopen(d_req, timeout=8) as d_res:
-                        detail = json.loads(d_res.read().decode("utf-8"))
-                        for f_info in detail.get("files", []):
-                            fname = f_info.get("filename", "")
-                            # 因為 commits 由新到舊排列，只記錄每個檔案第一次出現（最新）的時間
-                            if fname.startswith(clean_folder + "/") and fname not in time_map:
-                                time_map[fname] = formatted_time
+                        commit_url = f"https://github.com{owner}/{repo}/commits/{sha}"
+                        c_req = urllib.request.Request(
+                            commit_url,
+                            headers={
+                                "User-Agent": "Streamlit-App",
+                                "Accept": "application/vnd.github.v3+json"
+                            }
+                        )
+                        try:
+                            if "GITHUB_TOKEN" in st.secrets:
+                                c_req.add_header("Authorization", f"token {st.secrets['GITHUB_TOKEN']}")
+                        except Exception:
+                            pass
+
+                        with urllib.request.urlopen(c_req, timeout=5) as c_resp:
+                            c_data = json.loads(c_resp.read().decode("utf-8"))
+                            for f_info in c_data.get("files", []):
+                                f_path = f_info.get("filename", "")
+                                if f_path.startswith(f"{clean_folder}/"):
+                                    fname = os.path.basename(f_path)
+                                    # 因 commits 由新到舊排序，第一次遇到的即為該檔案最新時間
+                                    if fname not in file_times:
+                                        file_times[fname] = formatted_time
     except Exception:
         pass
 
-    return time_map
+    return file_times
 
-def get_github_commit_time(filepath):
-    """取得單一檔案的真實 GitHub 更新時間，若查詢不到則退回本機時間"""
+
+@st.cache_data(ttl=600)
+def get_single_file_commit_time(filepath):
+    """針對不在最近 30 筆批次紀錄內的舊檔案，單獨查詢其真實 GitHub Commit 時間"""
     tw_tz = timezone(timedelta(hours=8))
     clean_path = filepath.replace("\\", "/").lstrip("./")
-    folder_path = os.path.dirname(clean_path)
 
-    # 1. 從資料夾快取對照表取得真實 GitHub Commit 時間
-    time_map = get_folder_commit_times(folder_path)
-    if clean_path in time_map:
-        return time_map[clean_path]
+    try:
+        remote_url = subprocess.check_output(
+            ["git", "config", "--get", "remote.origin.url"],
+            stderr=subprocess.DEVNULL
+        ).decode("utf-8").strip()
 
-    # 2. 備援：嘗試本機 git log
+        match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$", remote_url)
+        if match:
+            owner, repo = match.group(1), match.group(2)
+            encoded_path = urllib.parse.quote(clean_path)
+            api_url = f"https://github.com{owner}/{repo}/commits?path={encoded_path}&per_page=1"
+
+            req = urllib.request.Request(
+                api_url,
+                headers={
+                    "User-Agent": "Streamlit-App",
+                    "Accept": "application/vnd.github.v3+json"
+                }
+            )
+            try:
+                if "GITHUB_TOKEN" in st.secrets:
+                    req.add_header("Authorization", f"token {st.secrets['GITHUB_TOKEN']}")
+            except Exception:
+                pass
+
+            with urllib.request.urlopen(req, timeout=5) as response:
+                data = json.loads(response.read().decode("utf-8"))
+                if data and isinstance(data, list):
+                    iso_str = data[0]["commit"]["committer"]["date"]
+                    dt_utc = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+                    return dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
+    except Exception:
+        pass
+
+    # 備援：嘗試本機 git log
     try:
         cmd = ["git", "log", "-1", "--format=%ct", "--", filepath]
         timestamp_str = subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8").strip()
@@ -89,7 +138,7 @@ def get_github_commit_time(filepath):
     except Exception:
         pass
 
-    # 3. 最後備援：本機檔案修改時間
+    # 最後備援：本機檔案修改時間
     try:
         if os.path.exists(filepath):
             return datetime.fromtimestamp(os.path.getmtime(filepath), tz=tw_tz).strftime("%Y/%m/%d %H:%M")
