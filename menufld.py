@@ -11,7 +11,7 @@ import streamlit as st
 
 def _detect_github_repo():
     """自動從本機 git config 偵測 owner/repo 與目前分支"""
-    owner, repo, branch = "jimingchen", "MENU", "main"
+    owner, repo, branch = "jimingchen", "", "main"
     try:
         remote_url = subprocess.check_output(
             ["git", "config", "--get", "remote.origin.url"],
