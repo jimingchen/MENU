@@ -11,7 +11,7 @@ import streamlit as st
 
 def _detect_github_repo():
     """自動從本機 git config 偵測 owner/repo 與目前分支"""
-    owner, repo, branch = "jimingchen", "", "main"
+    owner, repo, branch = "jimingchen", "MENU", "main"
     try:
         remote_url = subprocess.check_output(
             ["git", "config", "--get", "remote.origin.url"],
@@ -43,7 +43,8 @@ def get_folder_commit_times(folder_name):
 
     owner, repo, branch = _detect_github_repo()
     tw_tz = timezone(timedelta(hours=8)) 
-    base_api = "https://" + "https://github.com"
+    # base_api = "https://" + "https://github.com"
+    base_api = "https://" + "https://github.com" + "/repos"
 
     # 1. 優先透過 GitHub Commits API 批次取得該資料夾最近 100 筆提交紀錄
     if owner and repo:
