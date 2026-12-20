@@ -11,7 +11,7 @@ import streamlit as st
 
 def _detect_github_repo():
     """自動從本機 git config 偵測 owner/repo 與目前分支"""
-    owner, repo, branch = "jimingchen", "", "main"
+    owner, repo, branch = "jimingchen", "MENU", "main"
     try:
         remote_url = subprocess.check_output(
             ["git", "config", "--get", "remote.origin.url"],
@@ -19,7 +19,7 @@ def _detect_github_repo():
         ).decode("utf-8").strip()
         cleaned = remote_url.replace(".git", "").replace(":", "/")
         parts = cleaned.split("/")
-        if len(parts) >= 2:
+        if len(parts) >= 2 and parts[-2] and parts[-1]:
             owner, repo = parts[-2], parts[-1]
     except Exception:
         pass
@@ -34,7 +34,21 @@ def _detect_github_repo():
         pass
     return owner, repo, branch
 
-@st.cache_data(ttl=300)
+def _github_api_get(url, token="", timeout=8):
+    """統一發送 GitHub API 請求並帶入 Token 避免 Rate Limit"""
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github.v3+json",
+            "User-Agent": "Streamlit-App"
+        }
+    )
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+@st.cache_data(ttl=1800, show_spinner=False)
 def get_folder_commit_times(folder_name):
     """透過 GitHub API 取得資料夾內每個檔案真實的最後提交（上傳/修改）台灣時間"""
     times_map = {}
@@ -42,34 +56,38 @@ def get_folder_commit_times(folder_name):
         return times_map
 
     owner, repo, branch = _detect_github_repo()
-    tw_tz = timezone(timedelta(hours=8)) 
-    # base_api = "https://" + "https://github.com"
-    # base_api = "https://" + "https://github.com" + "/repos"
+    tw_tz = timezone(timedelta(hours=8))
     base_api = urllib.parse.urlunparse(("https", "api." + "github" + ".com", "/repos", "", "", ""))
 
-    # 1. 優先透過 GitHub Commits API 批次取得該資料夾最近 100 筆提交紀錄
+    token = ""
+    try:
+        if hasattr(st, "secrets") and "GITHUB_TOKEN" in st.secrets:
+            token = str(st.secrets["GITHUB_TOKEN"]).strip()
+    except Exception:
+        token = ""
+
+    target_files = [
+        f for f in os.listdir(folder_name)
+        if os.path.isfile(os.path.join(folder_name, f))
+    ]
+    if not target_files:
+        return times_map
+
+    # 1. 批次查詢該資料夾最近 30 筆提交紀錄（減少無謂請求數）
     if owner and repo:
         try:
             encoded_path = urllib.parse.quote(folder_name)
             api_url = (
                 f"{base_api}/{owner}/{repo}/commits"
-                f"?path={encoded_path}&sha={branch}&per_page=100"
+                f"?path={encoded_path}&sha={branch}&per_page=30"
             )
-            req = urllib.request.Request(
-                api_url,
-                headers={
-                    "Accept": "application/vnd.github.v3+json",
-                    "User-Agent": "Streamlit-App"
-                }
-            )
-            token = st.secrets.get("GITHUB_TOKEN", "") if hasattr(st, "secrets") else ""
-            if token:
-                req.add_header("Authorization", f"token {token}")
-
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                commits = json.loads(resp.read().decode("utf-8"))
+            commits = _github_api_get(api_url, token=token, timeout=8)
+            prefix = f"{folder_name}/"
 
             for c in commits:
+                # 若資料夾內所有檔案都已查到時間，立即停止後續 API 呼叫
+                if len(times_map) >= len(target_files):
+                    break
                 sha = c.get("sha")
                 date_str = c.get("commit", {}).get("committer", {}).get("date")
                 if not sha or not date_str:
@@ -78,20 +96,8 @@ def get_folder_commit_times(folder_name):
                 formatted_time = dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
 
                 detail_url = f"{base_api}/{owner}/{repo}/commits/{sha}"
-                d_req = urllib.request.Request(
-                    detail_url,
-                    headers={
-                        "Accept": "application/vnd.github.v3+json",
-                        "User-Agent": "Streamlit-App"
-                    }
-                )
-                if token:
-                    d_req.add_header("Authorization", f"token {token}")
+                detail = _github_api_get(detail_url, token=token, timeout=8)
 
-                with urllib.request.urlopen(d_req, timeout=8) as d_resp:
-                    detail = json.loads(d_resp.read().decode("utf-8"))
-
-                prefix = f"{folder_name}/"
                 for f_info in detail.get("files", []):
                     f_path = f_info.get("filename", "")
                     if f_path.startswith(prefix):
@@ -101,10 +107,9 @@ def get_folder_commit_times(folder_name):
         except Exception:
             pass
 
-    # 2. 針對未涵蓋的較舊檔案單獨補查最後一次提交時間
-    for fname in os.listdir(folder_name):
-        fpath = os.path.join(folder_name, fname)
-        if not os.path.isfile(fpath) or fname in times_map:
+    # 2. 針對未涵蓋的較舊檔案單獨補查最後一次提交時間（同樣帶入 Token）
+    for fname in target_files:
+        if fname in times_map:
             continue
         if owner and repo:
             try:
@@ -113,15 +118,7 @@ def get_folder_commit_times(folder_name):
                     f"{base_api}/{owner}/{repo}/commits"
                     f"?path={encoded_fpath}&sha={branch}&per_page=1"
                 )
-                f_req = urllib.request.Request(
-                    f_url,
-                    headers={
-                        "Accept": "application/vnd.github.v3+json",
-                        "User-Agent": "Streamlit-App"
-                    }
-                )
-                with urllib.request.urlopen(f_req, timeout=5) as f_resp:
-                    f_commits = json.loads(f_resp.read().decode("utf-8"))
+                f_commits = _github_api_get(f_url, token=token, timeout=6)
                 if f_commits:
                     date_str = f_commits[0]["commit"]["committer"]["date"]
                     dt_utc = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
@@ -129,7 +126,10 @@ def get_folder_commit_times(folder_name):
                     continue
             except Exception:
                 pass
+
+        # 僅在無網路或完全無法連線 GitHub 時才退回本機時間
         try:
+            fpath = os.path.join(folder_name, fname)
             mtime = os.path.getmtime(fpath)
             times_map[fname] = datetime.fromtimestamp(mtime, tz=tw_tz).strftime("%Y/%m/%d %H:%M")
         except Exception:
