@@ -43,7 +43,7 @@ def get_folder_commit_times(folder_name):
 
     owner, repo, branch = _detect_github_repo()
     tw_tz = timezone(timedelta(hours=8))
-    base_api = "https://github.com"
+    base_api = "https://" + "https://github.com"
 
     # 1. 優先透過 GitHub Commits API 批次取得該資料夾最近 100 筆提交紀錄
     if owner and repo:
