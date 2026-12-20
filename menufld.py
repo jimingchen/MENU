@@ -1,33 +1,139 @@
 import os
 import io
 import html
+import json
 import base64
 import subprocess
 import urllib.parse
+import urllib.request
 from datetime import datetime, timezone, timedelta
 import streamlit as st
 
-@st.cache_data(ttl=600)
-def get_github_commit_time(filepath):
-    """取得檔案最後一次推送至 GitHub 或本機修改的台灣時間"""
-    if not os.path.exists(filepath):
-        return ""
+def _detect_github_repo():
+    """自動從本機 git config 偵測 owner/repo 與目前分支"""
+    owner, repo, branch = "jimingchen", "", "main"
     try:
-        cmd = ["git", "log", "-1", "--format=%ct", "--", filepath]
-        timestamp_str = subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8").strip()
-        if timestamp_str:
-            tw_tz = timezone(timedelta(hours=8))
-            dt = datetime.fromtimestamp(int(timestamp_str), tz=tw_tz)
-            return dt.strftime("%Y/%m/%d %H:%M")
+        remote_url = subprocess.check_output(
+            ["git", "config", "--get", "remote.origin.url"],
+            stderr=subprocess.DEVNULL
+        ).decode("utf-8").strip()
+        cleaned = remote_url.replace(".git", "").replace(":", "/")
+        parts = cleaned.split("/")
+        if len(parts) >= 2:
+            owner, repo = parts[-2], parts[-1]
     except Exception:
         pass
     try:
-        mtime = os.path.getmtime(filepath)
-        tw_tz = timezone(timedelta(hours=8))
-        dt = datetime.fromtimestamp(mtime, tz=tw_tz)
-        return dt.strftime("%Y/%m/%d %H:%M")
+        b = subprocess.check_output(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            stderr=subprocess.DEVNULL
+        ).decode("utf-8").strip()
+        if b and b != "HEAD":
+            branch = b
     except Exception:
-        return ""
+        pass
+    return owner, repo, branch
+
+@st.cache_data(ttl=300)
+def get_folder_commit_times(folder_name):
+    """透過 GitHub API 取得資料夾內每個檔案真實的最後提交（上傳/修改）台灣時間"""
+    times_map = {}
+    if not folder_name or not os.path.isdir(folder_name):
+        return times_map
+
+    owner, repo, branch = _detect_github_repo()
+    tw_tz = timezone(timedelta(hours=8))
+    base_api = "https://github.com"
+
+    # 1. 優先透過 GitHub Commits API 批次取得該資料夾最近 100 筆提交紀錄
+    if owner and repo:
+        try:
+            encoded_path = urllib.parse.quote(folder_name)
+            api_url = (
+                f"{base_api}/{owner}/{repo}/commits"
+                f"?path={encoded_path}&sha={branch}&per_page=100"
+            )
+            req = urllib.request.Request(
+                api_url,
+                headers={
+                    "Accept": "application/vnd.github.v3+json",
+                    "User-Agent": "Streamlit-App"
+                }
+            )
+            token = st.secrets.get("GITHUB_TOKEN", "") if hasattr(st, "secrets") else ""
+            if token:
+                req.add_header("Authorization", f"token {token}")
+
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                commits = json.loads(resp.read().decode("utf-8"))
+
+            for c in commits:
+                sha = c.get("sha")
+                date_str = c.get("commit", {}).get("committer", {}).get("date")
+                if not sha or not date_str:
+                    continue
+                dt_utc = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+                formatted_time = dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
+
+                detail_url = f"{base_api}/{owner}/{repo}/commits/{sha}"
+                d_req = urllib.request.Request(
+                    detail_url,
+                    headers={
+                        "Accept": "application/vnd.github.v3+json",
+                        "User-Agent": "Streamlit-App"
+                    }
+                )
+                if token:
+                    d_req.add_header("Authorization", f"token {token}")
+
+                with urllib.request.urlopen(d_req, timeout=8) as d_resp:
+                    detail = json.loads(d_resp.read().decode("utf-8"))
+
+                prefix = f"{folder_name}/"
+                for f_info in detail.get("files", []):
+                    f_path = f_info.get("filename", "")
+                    if f_path.startswith(prefix):
+                        fname = f_path[len(prefix):]
+                        if "/" not in fname and fname not in times_map:
+                            times_map[fname] = formatted_time
+        except Exception:
+            pass
+
+    # 2. 針對未涵蓋的較舊檔案單獨補查最後一次提交時間
+    for fname in os.listdir(folder_name):
+        fpath = os.path.join(folder_name, fname)
+        if not os.path.isfile(fpath) or fname in times_map:
+            continue
+        if owner and repo:
+            try:
+                encoded_fpath = urllib.parse.quote(f"{folder_name}/{fname}")
+                f_url = (
+                    f"{base_api}/{owner}/{repo}/commits"
+                    f"?path={encoded_fpath}&sha={branch}&per_page=1"
+                )
+                f_req = urllib.request.Request(
+                    f_url,
+                    headers={
+                        "Accept": "application/vnd.github.v3+json",
+                        "User-Agent": "Streamlit-App"
+                    }
+                )
+                with urllib.request.urlopen(f_req, timeout=5) as f_resp:
+                    f_commits = json.loads(f_resp.read().decode("utf-8"))
+                if f_commits:
+                    date_str = f_commits[0]["commit"]["committer"]["date"]
+                    dt_utc = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+                    times_map[fname] = dt_utc.astimezone(tw_tz).strftime("%Y/%m/%d %H:%M")
+                    continue
+            except Exception:
+                pass
+        try:
+            mtime = os.path.getmtime(fpath)
+            times_map[fname] = datetime.fromtimestamp(mtime, tz=tw_tz).strftime("%Y/%m/%d %H:%M")
+        except Exception:
+            times_map[fname] = ""
+
+    return times_map
 
 def render_docx_to_html(docx_bytes):
     """將 DOCX 依原始圖文順序轉換為保留顏色、粗體、大小、超連結、所有底色、精準行距與 RWD 自適應的 HTML"""
@@ -441,11 +547,12 @@ def show_folder(key, folder_name):
         link_style = "color: #1a73e8; text-decoration: underline; font-weight: bold;"
         encoded_folder = urllib.parse.quote(folder_name)
 
+        folder_times = get_folder_commit_times(folder_name)
         is_first_line = True
         for fname in files:
-            fpath = os.path.join(folder_name, fname)
             f_lower = fname.lower()
-            commit_time = get_github_commit_time(fpath)
+            commit_time = folder_times.get(fname, "")
+            
             time_badge = f"<span style='color: #d93025; font-size: 15px; margin-left: 14px; font-weight: bold;'>({commit_time})</span>" if commit_time else ""
 
             if f_lower.endswith('.txt'):
