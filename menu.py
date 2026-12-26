@@ -7,6 +7,29 @@ import urllib.parse
 from datetime import datetime, timezone, timedelta
 import streamlit as st
 import pandas as pd
+import uuid
+import time
+
+# 0. 新增線上人數追蹤函式
+@st.cache_resource
+def get_active_sessions():
+    return {}
+
+def update_and_get_online_count(timeout_seconds=180):
+    """更新目前訪客活躍時間，並回傳近 3 分鐘內的線上人數"""
+    if "visitor_id" not in st.session_state:
+        st.session_state.visitor_id = str(uuid.uuid4())
+    
+    sessions = get_active_sessions()
+    now = time.time()
+    sessions[st.session_state.visitor_id] = now
+    
+    # 清除超過 timeout_seconds 未活動的離線紀錄
+    expired_keys = [vid for vid, last_seen in sessions.items() if now - last_seen > timeout_seconds]
+    for vid in expired_keys:
+        del sessions[vid]
+        
+    return max(1, len(sessions))
 
 # ==========================================
 # 0. 定義讀取 reference.txt、Git 時間與 DOCX 渲染的函式
@@ -342,9 +365,16 @@ else:
 # ==========================================
 if st.session_state.current_page == 'Main':
     info_dict = read_reference_title()
+    online_count = update_and_get_online_count(timeout_seconds=180)
 
     title_html = "<div style='text-align: center; font-family: sans-serif;'>"
-    title_html += f"<div style='font-size: 24px; font-weight: bold; color: #333; margin-top: 10px; margin-bottom: 5px;'>{info_dict['title']}</div>"
+    title_html += (
+        "<div style='display: flex; justify-content: center; align-items: baseline; "
+        "flex-wrap: wrap; gap: 14px; margin-top: 10px; margin-bottom: 5px;'>"
+        f"<span style='font-size: 24px; font-weight: bold; color: #333;'>{info_dict['title']}</span>"
+        f"<span style='font-size: 18px; font-weight: bold; color: #d93025;'>上線人數 {online_count} 人</span>"
+        "</div>"
+    )
 
     if info_dict.get("hint1"):
         title_html += f"<div style='font-size: 16px; font-weight: bold; color: #FF6B6B; margin-top: 4px; margin-bottom: 4px;'>{info_dict['hint1']}</div>"
