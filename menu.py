@@ -9,16 +9,53 @@ import streamlit as st
 import pandas as pd
 import uuid
 import time
+import streamlit.components.v1 as components
 
-# 0. 新增線上人數追蹤函式
+# ==========================================
+# 0. 新增線上人數追蹤函式 (結合瀏覽器 localStorage 防止重複計算)
+# ==========================================
 @st.cache_resource
 def get_active_sessions():
     return {}
 
-def update_and_get_online_count(timeout_seconds=180):
-    """更新目前訪客活躍時間，並回傳近 3 分鐘內的線上人數"""
+def inject_visitor_id_tracker():
+    """透過瀏覽器 localStorage 記住同一位訪客，避免切換頁面或重新整理時重複計算"""
     if "visitor_id" not in st.session_state:
-        st.session_state.visitor_id = str(uuid.uuid4())
+        # 優先檢查網址是否已帶有 uid
+        if "uid" in st.query_params and st.query_params["uid"]:
+            st.session_state.visitor_id = str(st.query_params["uid"])
+        else:
+            st.session_state.visitor_id = str(uuid.uuid4())
+
+    vid = st.session_state.visitor_id
+    # 透過 JS 將 visitor_id 存入瀏覽器 localStorage；若瀏覽器已有舊 ID，則自動同步回網址與 Session
+    js_code = f"""
+    <script>
+    (function() {{
+        try {{
+            const storageKey = 'streamlit_stock_visitor_id';
+            let savedId = window.parent.localStorage.getItem(storageKey);
+            const currentUrl = new URL(window.parent.location.href);
+            const urlUid = currentUrl.searchParams.get('uid');
+
+            if (!savedId) {{
+                savedId = '{vid}';
+                window.parent.localStorage.setItem(storageKey, savedId);
+            }}
+
+            if (urlUid !== savedId) {{
+                currentUrl.searchParams.set('uid', savedId);
+                window.parent.history.replaceState(null, '', currentUrl.toString());
+            }}
+        }} catch (e) {{}}
+    }})();
+    </script>
+    """
+    components.html(js_code, height=0, width=0)
+
+def update_and_get_online_count(timeout_seconds=180):
+    """更新目前訪客活躍時間，並回傳近 3 分鐘內的真實不重複線上人數"""
+    inject_visitor_id_tracker()
     
     sessions = get_active_sessions()
     now = time.time()
