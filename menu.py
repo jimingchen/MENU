@@ -409,6 +409,7 @@ if st.session_state.current_page == 'Main':
         "<div style='display: flex; justify-content: center; align-items: baseline; "
         "flex-wrap: wrap; gap: 14px; margin-top: 10px; margin-bottom: 5px;'>"
         f"<span style='font-size: 24px; font-weight: bold; color: #333;'>{info_dict['title']}</span>"
+        f"<span style='font-size: 18px; font-weight: bold; color: #d93025;'>上線人數 {online_count} 人</span>"
         "</div>"
     )
 #==   f"<span style='font-size: 18px; font-weight: bold; color: #d93025;'>上線人數 {online_count} 人</span>"  原在 411 之後
