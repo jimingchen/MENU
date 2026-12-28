@@ -408,10 +408,10 @@ if st.session_state.current_page == 'Main':
     title_html += (
         "<div style='display: flex; justify-content: center; align-items: baseline; "
         "flex-wrap: wrap; gap: 14px; margin-top: 10px; margin-bottom: 5px;'>"
-        f"<span style='font-size: 24px; font-weight: bold; color: #333;'>{info_dict['title']}</span>"
-        f"<span style='font-size: 18px; font-weight: bold; color: #d93025;'>上線人數 {online_count} 人</span>"
+        f"<span style='font-size: 24px; font-weight: bold; color: #d93025;'>{info_dict['title']}</span>"
         "</div>"
     )
+#==   f"<span style='font-size: 24px; font-weight: bold; color: #333;'>{info_dict['title']}</span>"          原在 411 
 #==   f"<span style='font-size: 18px; font-weight: bold; color: #d93025;'>上線人數 {online_count} 人</span>"  原在 411 之後
     if info_dict.get("hint1"):
         title_html += f"<div style='font-size: 16px; font-weight: bold; color: #FF6B6B; margin-top: 4px; margin-bottom: 4px;'>{info_dict['hint1']}</div>"
